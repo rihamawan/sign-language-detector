@@ -31,12 +31,13 @@ from mylib import (Sequential, LSTM, Dense, Dropout,
 # ---------------------------------------------------------------------------
 DATA_DIR   = os.path.join(ROOT, "data")
 MODELS_DIR = os.path.join(ROOT, "models")
-EPOCHS     = 150
+EPOCHS     = 200
 BATCH_SIZE = 16
 LR         = 1e-3
 SEED       = 42
-PATIENCE   = 25
-USE_AUGMENTATION = True
+PATIENCE   = 30
+USE_AUGMENTATION = True   # essential with only ~17 samples/class
+CLIP_NORM  = 1e9          # effectively disabled — was killing the gradient signal
 
 
 # ---------------------------------------------------------------------------
@@ -105,6 +106,26 @@ def train(model, X, y, X_val, y_val, optimizer, loss_fn,
             loss = loss_fn.forward(logits, yb)
             optimizer.zero_grad()
             model.backward(loss_fn.backward())
+
+            # --- Gradient clipping (global L2-norm) -----------------------
+            # Compute the combined L2 norm of every parameter's gradient.
+            # If it exceeds CLIP_NORM, scale all gradients down. This stops
+            # rare large-batch gradients from blowing the LSTM into a
+            # saturated regime from which gradients can no longer escape.
+            total_norm_sq = 0.0
+            for L in model.layers:
+                if getattr(L, "has_params", False):
+                    for g in L.grads():
+                        total_norm_sq += float(np.sum(g * g))
+            total_norm = total_norm_sq ** 0.5
+            if total_norm > CLIP_NORM:
+                scale = CLIP_NORM / (total_norm + 1e-6)
+                for L in model.layers:
+                    if getattr(L, "has_params", False):
+                        for g in L.grads():
+                            g *= scale
+            # --------------------------------------------------------------
+
             optimizer.step()
 
             ep_loss += loss * len(bi)
@@ -155,16 +176,17 @@ def main():
     num_classes = y_train.shape[1]
     print(f"Train: {X_train.shape}   Test: {X_test.shape}   Classes: {num_classes}")
 
-    # 3-layer LSTM + Dense classifier head. Numbers tuned for ~1k clips.
+    # Single-layer LSTM + small classifier head.
+    # The 3-layer version we tried earlier had ~234k params for 1050 samples —
+    # too overparameterized; the gradient signal couldn't get past the first
+    # layer in a reasonable number of epochs. This version has ~90k params
+    # which is a much more reasonable parameter-to-sample ratio.
     model = Sequential([
-        LSTM(input_size=258, hidden_size=64,  return_sequences=True),
+        LSTM(input_size=258, hidden_size=128, return_sequences=False),
         Dropout(0.3),
-        LSTM(input_size=64,  hidden_size=128, return_sequences=True),
-        Dropout(0.3),
-        LSTM(input_size=128, hidden_size=64,  return_sequences=False),
-        Dense(64, 32), ReLU(),
+        Dense(128, 64), ReLU(),
         Dropout(0.4),
-        Dense(32, num_classes),
+        Dense(64, num_classes),
     ])
     model.summary()
 

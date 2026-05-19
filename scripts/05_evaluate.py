@@ -31,14 +31,11 @@ REPORTS_DIR = os.path.join(ROOT, "reports")
 def build_model(num_classes):
     """Must match scripts/04_train_model.py exactly."""
     return Sequential([
-        LSTM(258, 64,  return_sequences=True),
+        LSTM(258, 128, return_sequences=False),
         Dropout(0.3),
-        LSTM(64,  128, return_sequences=True),
-        Dropout(0.3),
-        LSTM(128, 64,  return_sequences=False),
-        Dense(64, 32), ReLU(),
+        Dense(128, 64), ReLU(),
         Dropout(0.4),
-        Dense(32, num_classes),
+        Dense(64, num_classes),
     ])
 
 
